@@ -59,6 +59,8 @@ tags:
   - name: Recipes
   - name: Suppliers
   - name: Supplier orders
+  - name: Dashboard
+  - name: Sales ratios
 paths:
   /public_authentication/generate_user_client:
     servers:
@@ -371,6 +373,55 @@ paths:
       responses:
         '200': { description: Order, content: { application/json: { schema: { type: object } } } }
         '404': { description: Order not found or outside your establishments }
+
+  /dashboard:
+    get:
+      tags: [Dashboard]
+      summary: Dashboard of an establishment
+      operationId: get-dashboard
+      description: |-
+        Same figures as the Koust dashboard: sales, purchases, theoretical cost (sales valued
+        at the cost of the recipes), theoretical food cost %, margin, covers and average ticket,
+        compared with the previous period of the same length; weekly figures, average sales
+        by weekday, and monthly sales over 12 months compared with the previous year.
+
+        **Read `reliability` before interpreting**: `invoices_status` KO or PARTIEL means
+        missing invoices (do not interpret the purchases/sales ratio); `recipes_status` KO means
+        recipes do not cover enough sales (theoretical cost is then absent); `sales_status` KO
+        means sales are missing. Periods end yesterday.
+      parameters:
+        - { name: groupid, in: query, description: 'Establishment (`groupid` from /sites). Required if you can access several establishments.', schema: { type: integer } }
+        - { name: period, in: query, schema: { type: string, enum: [4w, 13w, 26w, 12m], default: 4w } }
+        - { name: profit_centre, in: query, description: Profit centre (default all)., schema: { type: integer } }
+      responses:
+        '200': { description: Dashboard, content: { application/json: { schema: { type: object } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /sales-ratios:
+    get:
+      tags: [Sales ratios]
+      summary: Sales and theoretical cost by item and range
+      operationId: get-sales-ratios
+      description: |-
+        Every item sold over the period (POS sales), with its range: quantity sold, sales
+        excluding VAT, average price actually charged, POS price, theoretical unit and total cost,
+        margin and cost %; period totals.
+
+        **Theoretical cost of an item** = recipe cost per portion × number of portions of the item
+        + last purchase price of the linked ingredient × its quantity, at the latest purchase prices.
+        `link` tells how the item is linked (`recipe`, `product`, `recipe+product`, `none`); without
+        a link, the cost is absent (not zero). `totals.cost_pct` only covers items with a cost.
+      parameters:
+        - { name: groupid, in: query, description: 'Establishment (`groupid` from /sites). Required if you can access several establishments.', schema: { type: integer } }
+        - $ref: '#/components/parameters/date_from'
+        - $ref: '#/components/parameters/date_to'
+        - { name: range_id, in: query, description: Range filter (`range_id` from a previous response)., schema: { type: integer } }
+        - { name: profit_centre, in: query, description: Profit centre (default all)., schema: { type: integer } }
+      responses:
+        '200': { description: Items, content: { application/json: { schema: { type: object } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
 
 components:
   securitySchemes:
