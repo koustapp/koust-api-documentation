@@ -1,0 +1,422 @@
+openapi: 3.0.3
+info:
+  title: Koust API v2 (user access)
+  version: '2.0'
+  description: |-
+    Read access to a user's Koust data: sales, purchases, margins, top items and price
+    comparison between establishments.
+
+    **Two ways to access Koust APIs**
+
+    | | Integration (v1) | Personal access (v2, this API) |
+    |---|---|---|
+    | For | A POS, a partner software, an in-house tool | A person: manager, controller, chef, or their AI assistant |
+    | Identity | One client per establishment | One client per user |
+    | Scope | The establishment | The user's establishments, or the whole group, according to their rights |
+
+    **Rights**
+
+    - Users with group access see every establishment of their group, price comparison included.
+    - Other users see their own establishment(s) only; price comparison endpoints answer `403`.
+    - A single restaurant is a group of one establishment: every endpoint works, price
+      comparison simply returns nothing to compare.
+
+    **Getting started**
+
+    1. Create your personal client (once): `POST /public_authentication/generate_user_client`
+       with your Koust username and password. Available to group managers and establishment
+       administrators, on plans that include API access.
+    2. Get an access token: `POST /oauth/token` with `grant_type=client_credentials` and
+       HTTP Basic authentication (`client_id:client_secret`). Tokens expire after 1 hour.
+    3. Call the endpoints with `Authorization: Bearer <access_token>`.
+
+    **Conventions**
+
+    - Amounts are excluding VAT, in the establishment's currency, given by the `currency`
+      field of every response (for example €, MGA, XPF). Never assume euros.
+    - Dates use `YYYY-MM-DD` and are inclusive. Default period: first day of the current
+      month to today. The end of a period is capped to yesterday (last complete day);
+      responses state the period actually used.
+    - Every response includes the definitions of its indicators and alerts: read them
+      rather than assuming a rule.
+  contact:
+    name: Koust Support
+    email: contact@koust.fr
+    url: 'https://koust.net/contact/'
+  termsOfService: 'https://koust.net/conditions-generales-de-vente/'
+servers:
+  - url: 'https://koustapp.com/ords/rest/v2'
+    description: API v2
+security:
+  - koustOAuth: []
+  - bearerToken: []
+tags:
+  - name: Authentication
+  - name: Performance
+  - name: Purchases
+  - name: Sales
+  - name: Price comparison
+  - name: Recipes
+  - name: Suppliers
+  - name: Supplier orders
+paths:
+  /public_authentication/generate_user_client:
+    servers:
+      - url: 'https://koustapp.com/ords/rest'
+    post:
+      tags: [Authentication]
+      summary: Create your personal client
+      operationId: generate-user-client
+      security: []
+      description: |-
+        Returns your personal `client_id` and `client_secret` (the same ones on every call),
+        the scope of your access and the establishments you can query. Keep the secret
+        private: it gives access to your data.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string, format: password }
+      responses:
+        '200':
+          description: Personal client
+          content:
+            application/json:
+              example:
+                client_id: 'Ab12Cd34Ef56..'
+                client_secret: 'Gh78Ij90Kl12..'
+                group_name: 'BARS TOULOUSE'
+                scope: group
+                sites:
+                  - { groupid: 13310, name: COCO CLUB }
+                  - { groupid: 12523, name: THE BLACK LION }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /oauth/token:
+    servers:
+      - url: 'https://koustapp.com/ords/rest'
+    post:
+      tags: [Authentication]
+      summary: Get an access token
+      operationId: get-token
+      security: []
+      description: Standard OAuth 2.0 client credentials flow. Use HTTP Basic authentication with your client_id and client_secret.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type: { type: string, enum: [client_credentials] }
+      responses:
+        '200':
+          description: Access token
+          content:
+            application/json:
+              example: { access_token: '2ys6njd9OCmfsAv-fRKsdw', token_type: bearer, expires_in: 3600 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /sites:
+    get:
+      tags: [Performance]
+      summary: List your establishments
+      operationId: list-sites
+      description: Establishments you can query, with their region. Use the `groupid` values as filters.
+      responses:
+        '200':
+          description: Establishments
+          content:
+            application/json:
+              example:
+                group_id: 1001
+                group: BARS TOULOUSE
+                sites:
+                  - { groupid: 12523, name: THE BLACK LION, region_id: 0, region: Sans région, pilot: true }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /network:
+    get:
+      tags: [Performance]
+      summary: Performance by establishment
+      operationId: network
+      description: |-
+        Sales, purchases, purchases/sales ratio, purchase margin, covers, average ticket and
+        sales trend versus the same period last year, by establishment, by region and in total.
+        Each establishment carries `alerts` (defined in `definitions.alerts`).
+        `purchases_check.incomplete = true` means purchase invoices of the period are not
+        entered yet: purchase ratios and purchase alerts are not meaningful.
+      parameters:
+        - $ref: '#/components/parameters/date_from'
+        - $ref: '#/components/parameters/date_to'
+        - $ref: '#/components/parameters/region'
+        - $ref: '#/components/parameters/groupids'
+      responses:
+        '200': { description: Performance, content: { application/json: { schema: { type: object } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /profit-centres/{groupid}:
+    get:
+      tags: [Performance]
+      summary: Profit centres of an establishment
+      operationId: profit-centres
+      parameters:
+        - { name: groupid, in: path, required: true, schema: { type: integer } }
+        - $ref: '#/components/parameters/date_from'
+        - $ref: '#/components/parameters/date_to'
+      responses:
+        '200': { description: Profit centres, content: { application/json: { schema: { type: object } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /top-purchases:
+    get:
+      tags: [Purchases]
+      summary: Main purchased ingredients
+      operationId: top-purchases
+      description: |-
+        Actual consumption valued at the last known price. Product sheets of different
+        establishments are grouped: same product type (`key_type` CANON), otherwise same
+        name and unit (NOM), otherwise the sheet alone (FICHE). Quantity and average price
+        are given only when all grouped sheets share the same unit (`mixed_units` = false).
+      parameters:
+        - $ref: '#/components/parameters/date_from'
+        - $ref: '#/components/parameters/date_to'
+        - $ref: '#/components/parameters/region'
+        - $ref: '#/components/parameters/groupids'
+        - $ref: '#/components/parameters/top'
+      responses:
+        '200': { description: Ingredients, content: { application/json: { schema: { type: object } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /ingredient-prices/{ingredient_id}:
+    get:
+      tags: [Purchases]
+      summary: Purchase price of an ingredient by establishment
+      operationId: ingredient-prices
+      parameters:
+        - { name: ingredient_id, in: path, required: true, description: '`ingredient_id` from /top-purchases (C52, N…, R…)', schema: { type: string } }
+        - $ref: '#/components/parameters/date_from'
+        - $ref: '#/components/parameters/date_to'
+        - $ref: '#/components/parameters/region'
+        - $ref: '#/components/parameters/groupids'
+      responses:
+        '200': { description: Prices, content: { application/json: { schema: { type: object } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /top-sales:
+    get:
+      tags: [Sales]
+      summary: Top sold items
+      operationId: top-sales
+      description: |-
+        Quantities, sales, theoretical cost and margin. Items are grouped on a common
+        reference (PROD, PLAT, ART). `cost_missing = true`: no recipe attached, cost and
+        margin are not computed (common for set menus); such items come last when sorting
+        by margin.
+      parameters:
+        - $ref: '#/components/parameters/date_from'
+        - $ref: '#/components/parameters/date_to'
+        - { name: sort, in: query, schema: { type: string, enum: [sales, qty, margin], default: sales } }
+        - $ref: '#/components/parameters/top'
+        - $ref: '#/components/parameters/region'
+        - $ref: '#/components/parameters/groupids'
+      responses:
+        '200': { description: Items, content: { application/json: { schema: { type: object } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /price-comparison:
+    get:
+      tags: [Price comparison]
+      summary: Savings summary (group access only)
+      operationId: price-comparison
+      description: |-
+        Yearly savings if every establishment paid the best price already obtained in the
+        group, based on invoices of the last 3 months. Split between identical products
+        (`savings_identical_products`: same sheet or same name, a real price gap) and similar
+        products (`savings_similar_products`: comparable products of the same size class,
+        format, origin or quality may differ). `savings_to_confirm_per_year`: part depending
+        on a product sheet to check.
+      responses:
+        '200': { description: Summary, content: { application/json: { schema: { type: object } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /price-gaps:
+    get:
+      tags: [Price comparison]
+      summary: Products with price gaps (group access only)
+      operationId: price-gaps
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: type, in: query, description: 'P = common group sheet, C = similar products, N = same name', schema: { type: string, enum: [P, C, N] } }
+        - { name: groupid, in: query, schema: { type: integer } }
+        - $ref: '#/components/parameters/top'
+      responses:
+        '200': { description: Products, content: { application/json: { schema: { type: object } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /price-gaps/{key}:
+    get:
+      tags: [Price comparison]
+      summary: Price paid by each establishment for a product (group access only)
+      operationId: price-gap-detail
+      parameters:
+        - { name: key, in: path, required: true, description: '`key` from /price-gaps or /price-comparison', schema: { type: string } }
+      responses:
+        '200': { description: Detail, content: { application/json: { schema: { type: object } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /sheets-to-check:
+    get:
+      tags: [Price comparison]
+      summary: Product sheets to check (group access only)
+      operationId: sheets-to-check
+      description: Product sheets whose price cannot be compared reliably (unit or pack size probably wrong). Data corrections, not real price gaps.
+      parameters:
+        - $ref: '#/components/parameters/top'
+      responses:
+        '200': { description: Sheets, content: { application/json: { schema: { type: object } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /recipes:
+    get:
+      tags: [Recipes]
+      summary: Recipes with cost, food cost and margin
+      operationId: list-recipes
+      description: |-
+        Recipes (technical sheets) of one establishment. Per portion: selling price excluding
+        VAT, material cost (`food_cost` = food ingredients, `other_cost` = packaging and other
+        components), food cost %, gross margin and coefficient. Same calculation as the Koust
+        application, at the last purchase price of each ingredient; sub-recipes are expanded.
+        `cost_reliable = false` when some ingredients have no known price (counted as 0).
+        `labour_cost` is given separately and is not included in the margin.
+      parameters:
+        - { name: groupid, in: query, description: 'Establishment (`groupid` from /sites). Required if you can access several establishments.', schema: { type: integer } }
+        - { name: search, in: query, description: Text searched in the recipe name (accent-insensitive)., schema: { type: string } }
+        - { name: category, in: query, description: Text searched in the category., schema: { type: string } }
+        - { name: type, in: query, description: '`dishes` = recipes with a selling price, `preparations` = without, `all`.', schema: { type: string, enum: [dishes, preparations, all], default: dishes } }
+        - { name: min_food_cost_pct, in: query, description: Only recipes whose food cost % is at least this value., schema: { type: number } }
+        - { name: sort, in: query, schema: { type: string, enum: [food_cost_pct, margin, cost, name], default: food_cost_pct } }
+        - { name: top, in: query, description: Number of recipes (1 to 500)., schema: { type: integer, minimum: 1, maximum: 500, default: 50 } }
+      responses:
+        '200': { description: Recipes, content: { application/json: { schema: { type: object } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /recipes/{id}:
+    get:
+      tags: [Recipes]
+      summary: Cost breakdown of a recipe
+      operationId: get-recipe
+      description: |-
+        Cost of one portion, ingredient by ingredient (sub-recipes expanded), from the most to
+        the least expensive, with each ingredient's share of the cost (`share_of_cost_pct`);
+        plus the first-level sub-recipes and their contribution.
+      parameters:
+        - { name: id, in: path, required: true, description: '`id` from /recipes', schema: { type: integer } }
+      responses:
+        '200': { description: Recipe, content: { application/json: { schema: { type: object } } } }
+        '404': { description: Recipe not found or outside your establishments }
+
+  /suppliers:
+    get:
+      tags: [Suppliers]
+      summary: Suppliers of an establishment
+      operationId: list-suppliers
+      description: |-
+        Suppliers with the amount invoiced over the period (excluding VAT), their share of
+        purchases, number of invoices, last invoice date, referenced products, delivery days,
+        lead time, free-delivery threshold and contact. Sorted by amount, largest first.
+        `internal = true`: another establishment of the group (internal transfer), not an
+        external supplier.
+      parameters:
+        - { name: groupid, in: query, description: 'Establishment (`groupid` from /sites). Required if you can access several establishments.', schema: { type: integer } }
+        - $ref: '#/components/parameters/date_from'
+        - $ref: '#/components/parameters/date_to'
+        - { name: search, in: query, description: Text searched in the supplier name., schema: { type: string } }
+        - { name: all, in: query, description: 'true = also suppliers with no invoice over the period.', schema: { type: boolean, default: false } }
+      responses:
+        '200': { description: Suppliers, content: { application/json: { schema: { type: object } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /supplier-orders:
+    get:
+      tags: [Supplier orders]
+      summary: Supplier orders of an establishment
+      operationId: list-supplier-orders
+      description: |-
+        Orders whose planned delivery date is in the period, most recent first: supplier,
+        status, email delivery status (`email_status`: opened, delivered, sent, error,
+        partial_error), profit centre, number of lines, amount excluding VAT (supplier catalogue
+        price, as in the Koust orders page), plus a count by status. Status: `draft`, `sent`, `error`
+        (email delivery failed: the order probably did not reach the supplier), `central`,
+        `production` (central kitchen), `received`. The amount is the ordered amount; the
+        amount actually paid is the invoice.
+      parameters:
+        - { name: groupid, in: query, description: 'Establishment (`groupid` from /sites). Required if you can access several establishments.', schema: { type: integer } }
+        - $ref: '#/components/parameters/date_from'
+        - { name: date_to, in: query, description: 'End date, inclusive (YYYY-MM-DD). Default today; may be in the future.', schema: { type: string, format: date } }
+        - { name: status, in: query, schema: { type: string, enum: [draft, sent, error, central, production, received] } }
+        - { name: supplier_id, in: query, description: 'Supplier `id` from /suppliers.', schema: { type: integer } }
+        - $ref: '#/components/parameters/top'
+      responses:
+        '200': { description: Orders, content: { application/json: { schema: { type: object } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /supplier-orders/{id}:
+    get:
+      tags: [Supplier orders]
+      summary: Detail of a supplier order
+      operationId: get-supplier-order
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200': { description: Order, content: { application/json: { schema: { type: object } } } }
+        '404': { description: Order not found or outside your establishments }
+
+components:
+  securitySchemes:
+    bearerToken:
+      type: http
+      scheme: bearer
+      description: Paste an access token obtained from /oauth/token (valid 1 hour).
+    koustOAuth:
+      type: oauth2
+      description: Personal client created with /public_authentication/generate_user_client.
+      flows:
+        clientCredentials:
+          tokenUrl: 'https://koustapp.com/ords/rest/oauth/token'
+          scopes: {}
+  parameters:
+    date_from:
+      name: date_from
+      in: query
+      description: Start date, inclusive (YYYY-MM-DD). Default first day of the current month.
+      schema: { type: string, format: date }
+    date_to:
+      name: date_to
+      in: query
+      description: End date, inclusive (YYYY-MM-DD). Capped to yesterday. Default today.
+      schema: { type: string, format: date }
+    region:
+      name: region
+      in: query
+      description: Region filter (`region_id` from /sites, 0 = no region).
+      schema: { type: integer }
+    groupids:
+      name: groupids
+      in: query
+      description: Comma-separated establishment ids (`groupid` from /sites). Must be among your establishments.
+      schema: { type: string, example: '12523,13310' }
+    top:
+      name: top
+      in: query
+      description: Number of rows (1 to 200).
+      schema: { type: integer, minimum: 1, maximum: 200, default: 20 }
+  responses:
+    BadRequest:
+      description: Invalid parameter
+      content: { application/json: { example: { error: 'Période invalide : date de fin postérieure au début, 400 jours maximum.' } } }
+    Unauthorized:
+      description: Missing or invalid token, or wrong credentials
+    Forbidden:
+      description: Establishment outside your access, or group access required
+      content: { application/json: { example: { error: 'Établissement 3 hors de vos établissements.' } } }
