@@ -26,7 +26,19 @@ def litteral(texte: str) -> str:
 def bloc(nom: str, mime: str, texte: str) -> str:
     """Un fichier = un bloc qui crée ou vide la ligne, puis un petit bloc par morceau.
     Des blocs courts : SQL Scripts refuse les instructions trop longues."""
-    morceaux = [texte[i:i + TAILLE] for i in range(0, len(texte), TAILLE)] or [""]
+    # Découpage sur des fins de ligne : un morceau ne coupe jamais une ligne en deux
+    # (SQL Scripts lit le script ligne par ligne).
+    morceaux, courant = [], ""
+    for ligne in texte.splitlines(keepends=True):
+        if courant and len(courant) + len(ligne) > TAILLE:
+            morceaux.append(courant)
+            courant = ""
+        courant += ligne
+    if courant:
+        morceaux.append(courant)
+    for m in morceaux:
+        if any(l.strip() == "/" for l in m.splitlines()):
+            raise ValueError(f"{nom} : une ligne ne contient que « / », refusée par SQL Scripts")
     lignes = [
         "BEGIN",
         "  MERGE INTO api_docs d",
